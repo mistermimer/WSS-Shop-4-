@@ -10,14 +10,10 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
-from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 LOG = logging.getLogger("family-shopping")
-TZ = ZoneInfo("Europe/Berlin")
-PAGE = 9
+PAGE = 30
 GROUPS = [
     ("veg", "🥦 Овощи и зелень", "Картошка|Морковь|Лук|Лук зелёный|Чеснок|Помидоры|Огурцы|Перец|Свёкла|Капуста|Брокколи|Цветная капуста|Салат|Авокадо|Грибы|Кабачки|Баклажаны|Зелень"),
     ("fruit", "🍎 Фрукты и ягоды", "Яблоки|Бананы|Апельсины|Мандарины|Груши|Виноград|Клубника|Малина|Черника|Лимон|Киви|Ананас|Манго"),
@@ -131,8 +127,7 @@ class Storage:
         if bought:
             return self.db.execute("SELECT * FROM items WHERE bought_at IS NOT NULL AND deleted=0 ORDER BY bought_at DESC,id DESC").fetchall()
         rows = self.db.execute("SELECT * FROM items WHERE bought_at IS NULL AND deleted=0 ORDER BY added_at,id").fetchall()
-        order = list(CAT)
-        return sorted(rows, key=lambda x: order.index(x["category"]) if x["category"] in CAT else len(order))
+        return rows
     def one(self, iid):
         return self.db.execute("SELECT * FROM items WHERE id=? AND deleted=0",(iid,)).fetchone()
     def add(self, name, qty, uid, category=None):
@@ -210,9 +205,8 @@ class Bot:
         try: self.api.call("answerCallbackQuery",callback_query_id=cq,text=text[:175])
         except APIError: pass
     def footer(self):
-        return [[button("🛒 Список","list:0"),button("🗂 Каталог","cat")],
-                [button("✍️ Написать","write"),button("🔎 Найти","search")],
-                [button("⭐ Частые","fav:0"),button("🧾 Куплено","hist:0")]]
+        return [[button("🛒 Список","list:0"),button("🛍 Добавить","cat")],
+                [button("↩️ Куплено","hist:0")]]
     def page(self,rows,p,base,keyboard):
         pages=max(1,(len(rows)+PAGE-1)//PAGE)
         p=min(max(p,0),pages-1)
@@ -232,50 +226,51 @@ class Bot:
         keyboard=[]
         if kind=="list":
             subset,p,pages=self.page(active,p,"list",keyboard)
-            pager=keyboard; keyboard=[]
-            groups=defaultdict(list)
-            for x in subset: groups[x["category"]].append(x)
-            lines=["<b>🛒 Семейные покупки</b>",f"📋 Купить: <b>{len(active)}</b> · ✅ Куплено: {len(self.s.items(True))}",""]
-            if subset:
-                for category,items in groups.items():
-                    lines.append("<b>"+clean(CAT.get(category,CAT["other"]))+"</b>")
-                    for x in items:
-                        lines.append("☐ "+clean(label(x)))
-                        keyboard.append([button("✅ "+label(x),f"buy:{x['id']}"),button("✏️",f"edit:{x['id']}")])
-                lines+=["","Нажми ✅, когда положишь товар в корзину."]
-            else: lines+=["Список пуст. Добавьте продукты из каталога или напишите их сообщением."]
-            return "\n".join(lines),keyboard+pager+self.footer(),f"list:{p}"
+            pager=keyboard
+            keyboard=[]
+            for x in subset:
+                keyboard.append([button("☐ "+label(x),f"buy:{x['id']}")])
+            if not active:
+                text="<b>🛒 Список пуст</b>\nНапишите продукты или выберите из каталога."
+            else:
+                text=f"<b>🛒 Купить: {len(active)}</b>\nНажми на купленный товар. Чтобы добавить, просто напиши продукты."
+            return text,keyboard+pager+[[button("➕ Каталог","cat"),button("↩️ Куплено","hist:0")]],f"list:{p}"
         if kind=="cat":
+            keyboard=[[button("‹ Список","list:0"),button("⭐ Частые","fav:0")]]
             for i in range(0,len(GROUPS),2):
-                keyboard.append([button(t,f"c:{k}:0") for k,t,_ in GROUPS[i:i+2]])
-            return "<b>🗂 Каталог продуктов</b>\n\nВыбери категорию. Товар с ✓ уже в списке.",keyboard+self.footer(),"cat"
+                keyboard.append([button(t,f"c:{k}:0") for k,t,_ in GROUPS[i:i+2] if k!="other"])
+            keyboard=[row for row in keyboard if row]
+            return "<b>🛍 Выбери продукты</b>\nИли напиши их сообщением.",keyboard,"cat"
         if kind=="c":
             cat=bits[1]
             rows=[(idx,name) for idx,(key,name) in enumerate(PRODUCTS) if key==cat]
             subset,p,_=self.page(rows,p,f"c:{cat}",keyboard)
-            pager=keyboard; keyboard=[]
+            pager=keyboard; keyboard=[[button("‹ Каталог","cat"),button(f"Список ({len(active)})","list:0")]]
             for idx,name in subset:
                 keyboard.append([button(("✓ " if norm(name) in existing else "＋ ")+name,f"add:{idx}")])
-            if not rows: keyboard.append([button("✍️ Написать продукт","write")])
-            return f"<b>{clean(CAT.get(cat,CAT['other']))}</b>\n\nНажимай, чтобы добавить нужные товары.",keyboard+pager+[[button("‹ Категории","cat")]]+self.footer(),f"c:{cat}:{p}"
+            return f"<b>{clean(CAT.get(cat,CAT['other']))}</b>\nНажимай, чтобы добавить товары.",keyboard+pager,f"c:{cat}:{p}"
         if kind in ("hist","fav"):
             rows=self.s.items(True) if kind=="hist" else self.s.frequent()
             subset,p,_=self.page(rows,p,kind,keyboard)
-            pager=keyboard; keyboard=[]
-            lines=["<b>🧾 Купленные продукты</b>" if kind=="hist" else "<b>⭐ Часто покупаем</b>"]
-            if not subset: lines.append("\nПока здесь ничего нет.")
-            if kind=="hist":
+            pager=keyboard
+            keyboard=[[button("‹ Список","list:0"),button("➕ Каталог","cat")]]
+            lines=["<b>↩️ Куплено</b>" if kind=="hist" else "<b>⭐ Частые покупки</b>"]
+            if not subset: lines.append("Пока пусто.")
+            elif kind=="hist":
+                lines.append("Нажми на товар, чтобы вернуть его в список.")
                 for x in subset:
-                    stamp=datetime.fromtimestamp(x["bought_at"],TZ).strftime("%d.%m %H:%M")
-                    member=self.s.member(x["bought_by"])
-                    lines.append(f"✅ {clean(label(x))} · {stamp} · {clean(member['name'] if member else '')}")
                     keyboard.append([button("↩️ "+label(x),f"restore:{x['id']}")])
-                lines.append("\nНажми на товар, чтобы вернуть его в активный список.")
             else:
-                for i,x in enumerate(subset):
+                lines.append("Нажми на товар, чтобы добавить его снова.")
+                for x in subset:
                     keyboard.append([button(("✓ " if norm(x["name"]) in existing else "＋ ")+x["name"],f"favadd:{x['id']}")])
-                lines.append("\nЧаще всего купленные товары. Нажми, чтобы добавить снова.")
-            return "\n".join(lines),keyboard+pager+self.footer(),f"{kind}:{p}"
+            return "\n".join(lines),keyboard+pager,f"{kind}:{p}"
+        if kind=="manage":
+            subset,p,_=self.page(active,p,"manage",keyboard)
+            pager=keyboard
+            keys=[[button("‹ Список","list:0")]]
+            for x in subset: keys.append([button("✏️ "+label(x),f"edit:{x['id']}")])
+            return "<b>Изменить или удалить товар</b>",keys+pager,f"manage:{p}"
         if kind=="edit":
             x=self.s.one(p)
             if not x or x["bought_at"] is not None: return self.render(uid,"list:0")
@@ -313,10 +308,14 @@ class Bot:
                     self.s.panel(uid,mid,view); return
                 if "message to edit not found" not in str(e) and "message can't be edited" not in str(e):
                     raise
-        if mid and force_new:
-            try:self.api.call("editMessageReplyMarkup",chat_id=uid,message_id=mid,reply_markup={"inline_keyboard":[]})
-            except APIError: pass
         result=self.send(uid,text,keys); self.s.panel(uid,result["message_id"],view)
+        if mid:
+            try:
+                self.api.call("deleteMessage",chat_id=uid,message_id=mid)
+            except APIError:
+                try:
+                    self.api.call("editMessageText",chat_id=uid,message_id=mid,text="Список обновлён ниже.",reply_markup={"inline_keyboard":[]})
+                except APIError: pass
     def refresh(self,actor,view=None,new=False):
         self.show(actor,view,new)
         for m in self.s.members():
@@ -349,6 +348,7 @@ class Bot:
                 if cmd=="/help": self.send(uid,"Напиши список продуктов сообщением или выбери их в каталоге. ✅ убирает продукт из активного списка; ↩️ возвращает из истории. /list — открыть список.")
                 self.show(uid,"list:0",True); return
             if cmd=="/catalog": self.show(uid,"cat",True); return
+            if cmd=="/edit": self.show(uid,"manage:0",True); return
             if cmd=="/history": self.show(uid,"hist:0",True); return
             if cmd=="/invite":
                 if self.username: self.send(uid, "Личная ссылка для второго участника:\n"+clean(f"https://t.me/{self.username}?start={self.code}"))
@@ -364,10 +364,8 @@ class Bot:
             matches=[(i,name) for i,(_,name) in enumerate(PRODUCTS) if norm(query) in norm(name)]
             self.searches[uid]=(query,matches)
             self.show(uid,"searchresult",True); return
-        counts=defaultdict(int)
         for name,qty in parse_items(raw):
-            counts[self.s.add(name,qty,uid)]+=1
-        self.send(uid, f"➕ Добавлено: {counts['added']} · ✏️ Изменено: {counts['updated']} · Уже в списке: {counts['exists']}")
+            self.s.add(name,qty,uid)
         self.refresh(uid,"list:0",True)
     def callback(self,cb):
         uid=cb["from"]["id"]; qid=cb["id"]; data=cb.get("data","")
@@ -379,7 +377,7 @@ class Bot:
         parts=data.split(":"); act=parts[0]
         try:
             if act=="noop": return
-            if act in ("list","cat","c","hist","fav","edit","setcat","delask"):
+            if act in ("list","cat","c","hist","fav","manage","edit","setcat","delask"):
                 self.show(uid,data); return
             if act in ("write","search","qty"):
                 self.modes[uid]=(act,int(parts[1]) if act=="qty" else None)
@@ -397,11 +395,14 @@ class Bot:
                     for name,qty in parse_items(self.searches[uid][0]): self.s.add(name,qty,uid)
                 self.refresh(uid,"list:0"); return
             if act=="buy":
-                self.s.buy(int(parts[1]),uid); self.refresh(uid,"list:0"); return
+                member=self.s.member(uid)
+                view=member["view"] if member["view"].startswith("list:") else "list:0"
+                self.s.buy(int(parts[1]),uid); self.refresh(uid,view); return
             if act=="restore":
                 if not self.s.restore(int(parts[1])):
                     self.send(uid,"Товар уже в активном списке или был удалён.")
-                self.refresh(uid,"hist:0"); return
+                view=self.s.member(uid)["view"]
+                self.refresh(uid,view if view.startswith("hist:") else "hist:0"); return
             if act=="delete":
                 self.s.delete(int(parts[1])); self.refresh(uid,"list:0"); return
             if act=="move" and parts[2] in CAT:
@@ -418,9 +419,14 @@ class Bot:
             {"command":"list","description":"Общий список покупок"},
             {"command":"catalog","description":"Каталог продуктов"},
             {"command":"history","description":"Купленные товары"},
+            {"command":"edit","description":"Изменить или удалить товар"},
             {"command":"invite","description":"Семейная ссылка"},
             {"command":"help","description":"Помощь"}
         ])
+        for member in self.s.members():
+            if member["panel"]:
+                try: self.show(member["id"],"list:0")
+                except APIError: LOG.warning("Could not update existing list panel")
         LOG.info("Bot ready: @%s",self.username)
         offset=self.s.offset()
         while True:
