@@ -57,6 +57,129 @@ def classify(name):
             return group
     return "other"
 
+# Product-specific icons. Catalog entries have exact matches; free-form
+# shopping notes use word prefixes, then fall back to their category.
+ICON_GROUPS = {
+    "veg": "🥔 🥕 🧅 🧅 🧄 🍅 🥒 🫑 🥬 🥬 🥦 🥦 🥗 🥑 🍄 🥒 🍆 🌿",
+    "fruit": "🍎 🍌 🍊 🍊 🍐 🍇 🍓 🫐 🫐 🍋 🥝 🍍 🥭",
+    "meat": "🍗 🍗 🍗 🦆 🥩 🥩 🥩 🍖 🌭 🌭 🍖 🐟 🐟 🦀 🍤",
+    "milk": "🥛 🥛 🥚 🧈 🥛 🥛 🥛 🧀 🧀 🥛 🥛 🧀",
+    "bread": "🍞 🍞 🥖 🍞 🍔 🫓 🥐",
+    "pantry": "🍚 🌾 🍝 🌾 🌾 🧂 🧂 🌾 🫗 🫒 🥫 🍅 🟡 🌽 🫛 🫘 🐟 🌶️ 🫒",
+    "snacks": "🍪 🍫 🍟 🥜 🍦 🍬 🥨 🥨",
+    "drink": "💧 💧 🧃 🍵 ☕ 🥤 🌹 🍺 🍸 🍷",
+    "frozen": "🥟 🥦 🫐 🍟 🍕",
+    "home": "🧻 🧻 🧴 🧺 🫧 🧽 🗑️ 🧼 🧴 🪥",
+    "pet": "🐱 🐱 🐱 🐾 🐱",
+}
+EXACT_ICONS = {}
+for group, _, names in GROUPS:
+    if group not in ICON_GROUPS:
+        continue
+    products = names.split("|")
+    icons = ICON_GROUPS[group].split()
+    assert len(products) == len(icons), group
+    EXACT_ICONS.update((norm(product), icon) for product, icon in zip(products, icons))
+
+# Most specific words first; no dependence on AI, paid API, or internet.
+ICON_RULES = [
+    ("🎁", "подар"),
+    ("🐱", "луна|лун|корм|котен|кош"),
+    ("🐾", "наполнител"),
+    ("🪥", "зуб"),
+    ("🦀", "краб"),
+    ("🍤", "кревет"),
+    ("🍔", "бургер"),
+    ("🍟", "картофель фри|фри|чипс"),
+    ("🍅", "помидор|томат|кетчуп"),
+    ("🥒", "огур|кабач"),
+    ("🥔", "картош|картоф"),
+    ("🥕", "морков"),
+    ("🧅", "лук"),
+    ("🧄", "чеснок"),
+    ("🌽", "кукуруз"),
+    ("🫑", "перец"),
+    ("🥦", "броккол|цветная капуст"),
+    ("🥬", "буряк|бурак|свекл|капуст"),
+    ("🥗", "овощ|салат"),
+    ("🥑", "авокад"),
+    ("🍄", "гриб"),
+    ("🍆", "баклажан"),
+    ("🌿", "зелен"),
+    ("🍎", "фрукт|яблок"),
+    ("🍌", "банан"),
+    ("🍊", "апельс|мандар"),
+    ("🍐", "груш"),
+    ("🍇", "виноград"),
+    ("🍓", "клубник|земляник"),
+    ("🫐", "ягод|малин|черник"),
+    ("🍋", "лимон"),
+    ("🥝", "киви"),
+    ("🍍", "ананас"),
+    ("🥭", "манго"),
+    ("🍗", "куриц|курин|стегн|бедра|бедро"),
+    ("🦆", "утка|утин"),
+    ("🥩", "говядин|свинин|фарш|мяс"),
+    ("🐟", "селед|селедк|рыб|лосос|тунц"),
+    ("🌭", "колбас|сосиск"),
+    ("🍖", "ветчин|рульк"),
+    ("🥚", "яйц"),
+    ("🧀", "сыр|творог|моцарел"),
+    ("🧈", "сливочное масл"),
+    ("🥛", "молок|йогур|кефир|айран|сметан|сливк"),
+    ("🥖", "багет"),
+    ("🥐", "круас"),
+    ("🍞", "хлеб|тост|булоч|булк"),
+    ("🫓", "лаваш"),
+    ("🫗", "оли[яию]|олія|оливковое масл|растительное масл|масл"),
+    ("🍝", "макарон|паст"),
+    ("🍚", "рис"),
+    ("🌾", "гречк|овсян|мука|пшениц|круп"),
+    ("🧂", "соль|сахар"),
+    ("🥫", "майонез|консерв"),
+    ("🫒", "оливк"),
+    ("🫛", "горош"),
+    ("🫘", "фасол"),
+    ("🌶️", "спец"),
+    ("🍪", "печень"),
+    ("🍫", "шоколад"),
+    ("🥜", "орех"),
+    ("🍦", "морожен"),
+    ("🍬", "конфет|сладост"),
+    ("🥨", "закуск|сухар"),
+    ("🍸", "джин|водк|коктейл"),
+    ("🍷", "вин[оа]"),
+    ("🍺", "пив"),
+    ("🥤", "фант|кола|газиров|лимонад"),
+    ("🧃", "сок"),
+    ("☕", "кофе"),
+    ("🍵", "чай"),
+    ("💧", "вода|воды|минерал|жиж"),
+    ("🥟", "пельмен"),
+    ("🍕", "пицц"),
+    ("🧻", "туалетн|бумажн"),
+    ("🧴", "моющ|шампун|гель"),
+    ("🧺", "порош|стирк"),
+    ("🧽", "губк"),
+    ("🧼", "мыл"),
+    ("🗑️", "мусор"),
+]
+ICON_RULES = [(icon, re.compile(r"(?<!\w)(?:" + pattern + r")")) for icon, pattern in ICON_RULES]
+def product_icon(name, category=None):
+    n = norm(name)
+    if n in EXACT_ICONS:
+        return EXACT_ICONS[n]
+    for icon, pattern in ICON_RULES:
+        if pattern.search(n):
+            return icon
+    return CAT.get(category or classify(name), "🛍").split()[0] if (category or classify(name)) != "other" else "🛍"
+
+def decorated_name(name, category=None):
+    return product_icon(name, category) + " " + name
+
+def decorated_label(r):
+    return decorated_name(label(r), r["category"])
+
 def parse_items(text):
     """Supports one product per line, commas, and quantities like 'Майонез 2 пачки'."""
     # Do not split decimals written with a comma.
@@ -229,11 +352,11 @@ class Bot:
             pager=keyboard
             keyboard=[]
             for x in subset:
-                keyboard.append([button("☐ "+label(x),f"buy:{x['id']}")])
+                keyboard.append([button(decorated_label(x),f"buy:{x['id']}")])
             if not active:
-                text="<b>🛒 Список пуст</b>\nНапишите продукты или выберите из каталога."
+                text="<b>💚 Всё купили!</b>\nНапиши продукты или выбери из каталога."
             else:
-                text=f"<b>🛒 Купить: {len(active)}</b>\nНажми на купленный товар. Чтобы добавить, просто напиши продукты."
+                text=f"<b>🛍 Наши покупки · {len(active)}</b>\nПоложили в корзину? Нажми на товар.\nДобавить — просто напиши ❤️"
             return text,keyboard+pager+[[button("➕ Каталог","cat"),button("↩️ Куплено","hist:0")]],f"list:{p}"
         if kind=="cat":
             keyboard=[[button("‹ Список","list:0"),button("⭐ Частые","fav:0")]]
@@ -247,7 +370,7 @@ class Bot:
             subset,p,_=self.page(rows,p,f"c:{cat}",keyboard)
             pager=keyboard; keyboard=[[button("‹ Каталог","cat"),button(f"Список ({len(active)})","list:0")]]
             for idx,name in subset:
-                keyboard.append([button(("✓ " if norm(name) in existing else "＋ ")+name,f"add:{idx}")])
+                keyboard.append([button(("✓ " if norm(name) in existing else "＋ ")+decorated_name(name),f"add:{idx}")])
             return f"<b>{clean(CAT.get(cat,CAT['other']))}</b>\nНажимай, чтобы добавить товары.",keyboard+pager,f"c:{cat}:{p}"
         if kind in ("hist","fav"):
             rows=self.s.items(True) if kind=="hist" else self.s.frequent()
@@ -259,11 +382,11 @@ class Bot:
             elif kind=="hist":
                 lines.append("Нажми на товар, чтобы вернуть его в список.")
                 for x in subset:
-                    keyboard.append([button("↩️ "+label(x),f"restore:{x['id']}")])
+                    keyboard.append([button("↩️ "+decorated_label(x),f"restore:{x['id']}")])
             else:
                 lines.append("Нажми на товар, чтобы добавить его снова.")
                 for x in subset:
-                    keyboard.append([button(("✓ " if norm(x["name"]) in existing else "＋ ")+x["name"],f"favadd:{x['id']}")])
+                    keyboard.append([button(("✓ " if norm(x["name"]) in existing else "＋ ")+decorated_name(x["name"],x["category"]),f"favadd:{x['id']}")])
             return "\n".join(lines),keyboard+pager,f"{kind}:{p}"
         if kind=="manage":
             subset,p,_=self.page(active,p,"manage",keyboard)
@@ -290,7 +413,7 @@ class Bot:
             query,matches=self.searches.get(uid,("",[]))
             lines=[f"<b>🔎 Результат: {clean(query)}</b>"]
             for idx,name in matches[:20]:
-                keyboard.append([button(("✓ " if norm(name) in existing else "＋ ")+name,f"add:{idx}")])
+                keyboard.append([button(("✓ " if norm(name) in existing else "＋ ")+decorated_name(name),f"add:{idx}")])
             keyboard.append([button("＋ Добавить как написано","searchadd")])
             return "\n".join(lines),keyboard+self.footer(),view
         return self.render(uid,"list:0")
